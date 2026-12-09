@@ -1,0 +1,15 @@
+# Результаты сборки
+bin/
+obj/
+publish/
+
+# Редакторы и система
+.vs/
+*.user
+*.suo
+Thumbs.db
+
+# Журналы и настройки пользователя (лежат в %APPDATA%\Yozh, в репозиторий попадать не должны)
+error.log
+error.log.old
+settings.json

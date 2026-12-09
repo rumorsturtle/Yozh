@@ -1,0 +1,155 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Whisper.net;
+using Whisper.net.LibraryLoader;
+using Yozh.Core;
+using Timer = System.Windows.Forms.Timer;
+
+namespace Yozh.Recognition
+{
+    /// <summary>
+    /// Распознавание речи (Whisper). Модель загружается при первой диктовке и выгружается
+    /// из памяти, если ею не пользовались несколько минут.
+    /// </summary>
+    internal sealed class SpeechEngine : IDisposable
+    {
+        private const int IdleUnloadMinutes = 5;
+
+        private readonly SemaphoreSlim gate = new SemaphoreSlim(1, 1);
+        private readonly Timer idleTimer = new Timer();
+        private WhisperFactory factory;
+        private WhisperProcessor processor;
+        private string loadedPath;
+        private string loadedLanguage;
+        private bool disposed;
+
+        public SpeechEngine(bool useGpu)
+        {
+            ConfigureRuntime(useGpu);
+
+            // Одноразовый таймер выгрузки: заводится после каждой диктовки, не опрашивает ничего.
+            idleTimer.Interval = IdleUnloadMinutes * 60 * 1000;
+            idleTimer.Tick += (s, e) => UnloadIfIdle();
+        }
+
+        /// <summary>
+        /// Выбор «движка»: видеокарта (Vulkan) с запасным процессором либо только процессор.
+        /// Должен быть задан до первой загрузки модели, поэтому смена применяется после перезапуска.
+        /// </summary>
+        private static void ConfigureRuntime(bool useGpu)
+        {
+            try
+            {
+                if (useGpu)
+                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
+                else
+                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu];
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
+        }
+
+        /// <summary>Превращает WAV (16 кГц, моно) в текст. Отмена через ct прекращает работу.</summary>
+        public async Task<string> TranscribeAsync(byte[] wav, string modelPath, string language, CancellationToken ct)
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                idleTimer.Stop();
+
+                // Загрузка модели - тяжёлая операция, выносим её из потока окон.
+                WhisperProcessor ready = await Task.Run(() => Prepare(modelPath, language), ct);
+
+                var text = new StringBuilder();
+                using (var stream = new MemoryStream(wav, false))
+                {
+                    await foreach (var segment in ready.ProcessAsync(stream, ct))
+                    {
+                        text.Append(segment.Text).Append(' ');
+                    }
+                }
+                return text.ToString();
+            }
+            finally
+            {
+                if (!disposed) idleTimer.Start();
+                gate.Release();
+            }
+        }
+
+        private WhisperProcessor Prepare(string modelPath, string language)
+        {
+            if (!string.Equals(loadedPath, modelPath, StringComparison.OrdinalIgnoreCase))
+            {
+                Unload();
+                factory = WhisperFactory.FromPath(modelPath);
+                loadedPath = modelPath;
+            }
+
+            if (processor == null || !string.Equals(loadedLanguage, language, StringComparison.Ordinal))
+            {
+                if (processor != null) processor.Dispose();
+                processor = factory.CreateBuilder().WithLanguage(language).Build();
+                loadedLanguage = language;
+            }
+
+            return processor;
+        }
+
+        private void Unload()
+        {
+            if (processor != null) processor.Dispose();
+            if (factory != null) factory.Dispose();
+            processor = null;
+            factory = null;
+            loadedPath = null;
+            loadedLanguage = null;
+        }
+
+        private void UnloadIfIdle()
+        {
+            idleTimer.Stop();
+            if (!gate.Wait(0)) return;   // идёт распознавание - не трогаем
+            try
+            {
+                Unload();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            idleTimer.Stop();
+            idleTimer.Dispose();
+
+            // Дожидаемся конца текущей работы (её к этому моменту уже отменили), но не вечно.
+            bool entered = gate.Wait(3000);
+            try
+            {
+                Unload();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
+            finally
+            {
+                if (entered) gate.Release();
+            }
+        }
+    }
+}
