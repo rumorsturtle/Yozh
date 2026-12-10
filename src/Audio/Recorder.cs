@@ -114,6 +114,9 @@ namespace Yozh.Audio
 
             // Ждём сигнал остановки, но не дольше 2 секунд, чтобы не зависнуть из-за драйвера.
             await Task.WhenAny(stopped, Task.Delay(2000));
+
+            // Пока ждали, пользователь мог начать новую запись: чужой звук не трогаем.
+            if (!ReferenceEquals(device, current)) return new byte[0];
             return TakeData();
         }
 

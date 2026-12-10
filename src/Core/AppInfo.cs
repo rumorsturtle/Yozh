@@ -4,6 +4,6 @@ namespace Yozh.Core
     internal static class AppInfo
     {
         public const string Name = "Ёж";
-        public const string Version = "1.0";
+        public const string Version = "0.2";
     }
 }

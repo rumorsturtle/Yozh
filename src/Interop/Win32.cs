@@ -77,6 +77,29 @@ namespace Yozh.Interop
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        /// <summary>Код языка текущей раскладки в окне, где стоит курсор (0 - не удалось определить).</summary>
+        public static int ForegroundKeyboardLangId()
+        {
+            IntPtr window = GetForegroundWindow();
+            if (window == IntPtr.Zero) return 0;
+
+            uint processId;
+            uint threadId = GetWindowThreadProcessId(window, out processId);
+            if (threadId == 0) return 0;
+
+            IntPtr layout = GetKeyboardLayout(threadId);
+            return (int)((long)layout & 0xFFFF);
+        }
+
         /// <summary>Нажата ли сейчас клавиша (читается состояние «железа», окно не важно).</summary>
         public static bool IsKeyDown(uint vk)
         {

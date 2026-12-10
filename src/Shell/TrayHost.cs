@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Yozh.Audio;
 using Yozh.Core;
@@ -38,8 +36,7 @@ namespace Yozh.Shell
         private ToolStripMenuItem micMenu;
         private ToolStripMenuItem pauseItem;
 
-        private DownloadWindow downloadWindow;
-        private CancellationTokenSource downloadCancel;
+        private readonly ModelInstaller installer;
 
         private bool paused;
         private bool cleanedUp;
@@ -48,6 +45,7 @@ namespace Yozh.Shell
         {
             settings = AppSettings.Load();
             workflow = new DictationWorkflow(settings, Notify, OnStateChanged);
+            installer = new ModelInstaller(settings, Notify, HowToUse);
 
             hotkeys = new HotkeyListener();
             hotkeys.Pressed += OnHotkeyPressed;
@@ -79,7 +77,7 @@ namespace Yozh.Shell
 
             if (ModelStore.Installed().Count == 0)
             {
-                OpenModelPicker(true);
+                installer.ShowPicker(true);
                 return;
             }
 
@@ -172,7 +170,7 @@ namespace Yozh.Shell
             result.Items.Add(modelMenu);
 
             installItem = new ToolStripMenuItem("Установить модель…");
-            installItem.Click += (s, e) => OpenModelPicker(false);
+            installItem.Click += (s, e) => installer.ShowPicker(false);
             result.Items.Add(installItem);
 
             var folderItem = new ToolStripMenuItem("Открыть папку с моделями");
@@ -188,7 +186,6 @@ namespace Yozh.Shell
 
             result.Items.Add(BuildModeMenu());
             result.Items.Add(BuildHotkeyMenu());
-            result.Items.Add(BuildLanguageMenu());
 
             var gpuItem = new ToolStripMenuItem("Ускорение видеокартой (после перезапуска)");
             gpuItem.CheckOnClick = true;
@@ -268,7 +265,7 @@ namespace Yozh.Shell
             foreach (string name in Microphones.List())
             {
                 string micName = name;
-                var item = new ToolStripMenuItem(micName);
+                var item = new ToolStripMenuItem(micName.Replace("&", "&&"));
                 item.Checked = string.Equals(settings.Microphone, micName, StringComparison.OrdinalIgnoreCase);
                 item.Click += (s, e) =>
                 {
@@ -347,104 +344,6 @@ namespace Yozh.Shell
             custom.Text = isPreset
                 ? "своя клавиша или сочетание…"
                 : "своя: " + settings.Hotkey + " (изменить…)";
-        }
-
-        private ToolStripMenuItem BuildLanguageMenu()
-        {
-            var root = new ToolStripMenuItem("Язык речи");
-            var items = new List<ToolStripMenuItem>();
-
-            foreach (LanguageOption option in AppSettings.Languages)
-            {
-                LanguageOption chosen = option;
-                var item = new ToolStripMenuItem(chosen.Title);
-                item.Checked = settings.Language == chosen.Code;
-                item.Click += (s, e) =>
-                {
-                    settings.Language = chosen.Code;
-                    settings.Save();
-                    foreach (ToolStripMenuItem other in items)
-                        other.Checked = ReferenceEquals(other, s);
-                };
-                items.Add(item);
-                root.DropDownItems.Add(item);
-            }
-            return root;
-        }
-
-        // ---------- Установка моделей ----------
-
-        private void OpenModelPicker(bool firstRun)
-        {
-            ModelInfo chosen = null;
-            try
-            {
-                using (var dialog = new ModelPickerDialog(firstRun))
-                {
-                    if (dialog.ShowDialog() == DialogResult.OK) chosen = dialog.Selected;
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex);
-            }
-
-            if (chosen != null)
-                _ = InstallAsync(chosen);
-            else if (firstRun)
-                Notify("Без модели диктовка не работает. Откройте меню значка → «Установить модель…».", true);
-        }
-
-        private async Task InstallAsync(ModelInfo model)
-        {
-            if (downloadWindow != null)
-            {
-                Notify("Скачивание уже идёт. Дождитесь его окончания или отмените.", true);
-                downloadWindow.Activate();
-                return;
-            }
-
-            var source = new CancellationTokenSource();
-            var window = new DownloadWindow(model);
-            downloadCancel = source;
-            downloadWindow = window;
-            window.CancelRequested += () => { try { source.Cancel(); } catch (ObjectDisposedException) { } };
-            window.Show();
-
-            try
-            {
-                await ModelDownloader.DownloadAsync(model, window.SetProgress, source.Token);
-
-                ModelInfo active = ModelCatalog.Find(settings.ActiveModel);
-                if (active == null || !ModelStore.IsInstalled(active))
-                {
-                    settings.ActiveModel = model.Id;
-                    settings.Save();
-                    Notify("Модель «" + model.Id + "» установлена и выбрана. " + HowToUse(), false);
-                }
-                else
-                {
-                    Notify("Модель «" + model.Id + "» установлена. Выбрать её можно в меню «Модель».", false);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                Notify("Скачивание отменено. Начатое сохранено: при следующей попытке оно продолжится.", false);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex);
-                Notify("Не удалось скачать модель: " + ex.Message + " Проверьте интернет и повторите; " +
-                       "скачанное ранее сохранено и не потеряется.", true);
-            }
-            finally
-            {
-                downloadWindow = null;
-                downloadCancel = null;
-                window.CloseNow();
-                window.Dispose();
-                source.Dispose();
-            }
         }
 
         private void OpenFolder(string path)
@@ -543,12 +442,7 @@ namespace Yozh.Shell
             startupTimer.Stop();
             startupTimer.Dispose();
 
-            CancellationTokenSource running = downloadCancel;
-            if (running != null)
-            {
-                try { running.Cancel(); } catch (ObjectDisposedException) { }
-            }
-
+            installer.Dispose();
             workflow.Dispose();
             hotkeys.Dispose();
             tray.Visible = false;

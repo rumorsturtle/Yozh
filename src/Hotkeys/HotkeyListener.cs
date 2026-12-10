@@ -33,8 +33,15 @@ namespace Yozh.Hotkeys
         {
             if (m.Msg == Win32.WM_HOTKEY && m.WParam.ToInt64() == HotkeyId)
             {
-                Action handler = Pressed;
-                if (handler != null) handler();
+                try
+                {
+                    Action handler = Pressed;
+                    if (handler != null) handler();
+                }
+                catch (Exception ex)
+                {
+                    Yozh.Core.Logger.Error(ex);
+                }
                 return;
             }
             base.WndProc(ref m);

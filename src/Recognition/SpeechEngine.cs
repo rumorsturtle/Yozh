@@ -54,6 +54,38 @@ namespace Yozh.Recognition
             }
         }
 
+        /// <summary>Модель этого файла уже загружена в память и готова к работе.</summary>
+        public bool IsReady(string modelPath)
+        {
+            return factory != null && processor != null &&
+                   string.Equals(loadedPath, modelPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Загружает модель заранее, в фоне (вызывается в момент нажатия клавиши записи): пока человек
+        /// говорит, модель успевает загрузиться, и текст появляется быстрее. Ошибки только пишутся в журнал.
+        /// </summary>
+        public async Task WarmUpAsync(string modelPath, string language)
+        {
+            if (disposed) return;
+            await gate.WaitAsync();
+            try
+            {
+                if (disposed) return;
+                idleTimer.Stop();
+                await Task.Run(() => Prepare(modelPath, language));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
+            finally
+            {
+                if (!disposed) idleTimer.Start();
+                gate.Release();
+            }
+        }
+
         /// <summary>Превращает WAV (16 кГц, моно) в текст. Отмена через ct прекращает работу.</summary>
         public async Task<string> TranscribeAsync(byte[] wav, string modelPath, string language, CancellationToken ct)
         {
@@ -137,7 +169,9 @@ namespace Yozh.Recognition
             idleTimer.Dispose();
 
             // Дожидаемся конца текущей работы (её к этому моменту уже отменили), но не вечно.
-            bool entered = gate.Wait(3000);
+            // Если не дождались, модель не трогаем: процесс всё равно завершается, а освобождение
+            // посреди распознавания могло бы вызвать сбой.
+            if (!gate.Wait(3000)) return;
             try
             {
                 Unload();
@@ -148,7 +182,7 @@ namespace Yozh.Recognition
             }
             finally
             {
-                if (entered) gate.Release();
+                gate.Release();
             }
         }
     }

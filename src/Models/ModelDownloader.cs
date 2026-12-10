@@ -39,6 +39,7 @@ namespace Yozh.Models
             string partPath = finalPath + ".part";
 
             long existing = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+            EnsureFreeSpace(model, existing);
 
             using (var request = new HttpRequestMessage(HttpMethod.Get, model.Url))
             {
@@ -85,6 +86,27 @@ namespace Yozh.Models
 
                     File.Move(partPath, finalPath, true);
                 }
+            }
+        }
+
+        /// <summary>Не начинаем скачивание, если на диске заведомо не хватит места.</summary>
+        private static void EnsureFreeSpace(ModelInfo model, long alreadyDownloaded)
+        {
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(AppPaths.ModelsDir));
+                long need = (long)(model.ApproxMb * 1024L * 1024L * 1.05) - alreadyDownloaded;
+                if (drive.AvailableFreeSpace < need)
+                    throw new IOException("Недостаточно места на диске " + drive.Name + ": нужно около " +
+                                          (need / 1048576) + " МБ свободно.");
+            }
+            catch (IOException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);   // не смогли узнать свободное место - не мешаем скачивать
             }
         }
 

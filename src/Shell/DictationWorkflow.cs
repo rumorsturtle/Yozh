@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Yozh.Audio;
 using Yozh.Core;
+using Yozh.Input;
 using Yozh.Interop;
 using Yozh.Models;
 using Yozh.Output;
@@ -19,13 +20,14 @@ namespace Yozh.Shell
     }
 
     /// <summary>
-    /// Вся работа «голос - текст»: запись, распознавание, вставка.
+    /// Вся работа «голос - текст»: запись, распознавание, вставка, повтор последней записи.
     /// Всё выполняется в потоке окон, поэтому гонок между нажатиями нет.
     /// </summary>
     internal sealed class DictationWorkflow : IDisposable
     {
-        private const double MinSeconds = 0.3;
-        private const int QuietPeak = 300;
+        private const double MinSeconds = 0.3;      // короче - случайное касание клавиши
+        private const int QuietPeak = 300;          // тише - голоса не слышно
+        private const int DoublePressMs = 500;      // два нажатия быстрее этого - «повторить»
 
         private readonly AppSettings settings;
         private readonly Action<string, bool> notify;               // (текст, это предупреждение?)
@@ -37,7 +39,10 @@ namespace Yozh.Shell
 
         private DictationState state = DictationState.Idle;
         private CancellationTokenSource cancel;
-        private int generation;
+        private int generation;             // номер «текущего дела»: устаревшие продолжения себя не показывают
+        private long lastPressTick;
+        private string recordLanguage = KeyboardLanguage.Auto;
+        private Recording last;             // последняя удачная запись, хранится до появления новой
 
         public DictationWorkflow(AppSettings settings, Action<string, bool> notify, Action<DictationState> stateChanged)
         {
@@ -53,9 +58,21 @@ namespace Yozh.Shell
             limitTimer.Tick += (s, e) => OnLimit();
         }
 
+        // ---------- Нажатия ----------
+
         /// <summary>Нажата горячая клавиша.</summary>
         public void OnHotkey()
         {
+            long now = Environment.TickCount64;
+            bool isDouble = lastPressTick != 0 && now - lastPressTick <= DoublePressMs;
+            lastPressTick = isDouble ? 0 : now;
+
+            if (isDouble)
+            {
+                _ = RepeatAsync();
+                return;
+            }
+
             switch (state)
             {
                 case DictationState.Idle:
@@ -75,15 +92,24 @@ namespace Yozh.Shell
             }
         }
 
-        /// <summary>Прекращает всё (пауза, выход).</summary>
+        /// <summary>Прекращает всё (пауза, выход). Сохранённая запись остаётся.</summary>
         public void Abort()
         {
+            StopEverything();
+            SetState(DictationState.Idle);
+        }
+
+        /// <summary>Останавливает таймеры, отменяет работу и выбрасывает звук текущей записи.</summary>
+        private void StopEverything()
+        {
+            generation++;
             CancelCurrent();
             releasePoll.Stop();
             limitTimer.Stop();
             recorder.Discard();
-            SetState(DictationState.Idle);
         }
+
+        // ---------- Запись ----------
 
         private void Begin()
         {
@@ -119,6 +145,12 @@ namespace Yozh.Shell
                 return;
             }
 
+            // Язык берём в момент нажатия: по раскладке в окне, где стоит курсор.
+            recordLanguage = KeyboardLanguage.Detect();
+
+            // Пока человек говорит, загружаем модель в память: к концу фразы она обычно уже готова.
+            _ = engine.WarmUpAsync(ModelStore.PathOf(model), recordLanguage);
+
             generation++;
             SetState(DictationState.Recording);
             limitTimer.Start();
@@ -148,52 +180,114 @@ namespace Yozh.Shell
             SetState(DictationState.Busy);
 
             int myGeneration = generation;
+            byte[] pcm;
+            try
+            {
+                pcm = await recorder.StopAsync();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+                notify("Сбой при остановке записи: " + ex.Message, true);
+                if (myGeneration == generation) SetState(DictationState.Idle);
+                return;
+            }
+
+            if (myGeneration != generation) return;   // за это время началось другое дело
+
+            double seconds = WavFormat.Seconds(pcm);
+            int peak = seconds < MinSeconds ? 0 : WavFormat.Peak(pcm);
+
+            if (seconds < MinSeconds)
+            {
+                SetState(DictationState.Idle);   // случайное касание клавиши
+                return;
+            }
+            if (peak == 0)
+            {
+                notify("Микрофон ничего не записал (полная тишина). Проверьте, что выбран нужный микрофон и что в " +
+                       "«Параметры Windows → Конфиденциальность → Микрофон» разрешён доступ классическим приложениям.", true);
+                SetState(DictationState.Idle);
+                return;
+            }
+            if (peak < QuietPeak)
+            {
+                notify("Голос почти не слышен. Говорите ближе к микрофону или выберите другой микрофон в меню.", true);
+                SetState(DictationState.Idle);
+                return;
+            }
+
+            // Запись пригодна: она заменяет прежнюю сохранённую.
+            var recording = new Recording(pcm, recordLanguage);
+            last = recording;
+            await RunAsync(recording, myGeneration);
+        }
+
+        // ---------- Повтор ----------
+
+        /// <summary>Двойное нажатие: вставляет сохранённую запись ещё раз.</summary>
+        private async Task RepeatAsync()
+        {
+            StopEverything();   // то, что успело начаться от первого нажатия, прекращаем
+
+            Recording recording = last;
+            if (recording == null)
+            {
+                SetState(DictationState.Idle);
+                notify("Повторять пока нечего: сохранённой записи нет. Сначала надиктуйте фразу.", false);
+                return;
+            }
+
+            await RunAsync(recording, generation);
+        }
+
+        // ---------- Распознавание и вставка ----------
+
+        /// <summary>
+        /// Доводит запись до текста (если ещё не распознана) и вставляет его.
+        /// Для повтора с готовым текстом распознавание пропускается.
+        /// </summary>
+        private async Task RunAsync(Recording recording, int myGeneration)
+        {
             var source = new CancellationTokenSource();
             cancel = source;
             CancellationToken ct = source.Token;
+            SetState(DictationState.Busy);
 
             try
             {
-                byte[] pcm = await recorder.StopAsync();
-                ct.ThrowIfCancellationRequested();
-
-                if (WavFormat.Seconds(pcm) < MinSeconds) return;   // случайное касание клавиши
-
-                int peak = WavFormat.Peak(pcm);
-                if (peak == 0)
+                if (string.IsNullOrEmpty(recording.Text))
                 {
-                    notify("Микрофон ничего не записал (полная тишина). Проверьте, что выбран нужный микрофон и что в " +
-                           "«Параметры Windows → Конфиденциальность → Микрофон» разрешён доступ классическим приложениям.", true);
-                    return;
-                }
-                if (peak < QuietPeak)
-                {
-                    notify("Голос почти не слышен. Говорите ближе к микрофону или выберите другой микрофон в меню.", true);
-                    return;
-                }
+                    ModelInfo model = ModelCatalog.Find(settings.ActiveModel);
+                    if (model == null || !ModelStore.IsInstalled(model))
+                    {
+                        notify("Файл модели пропал. Установите модель заново через меню значка.", true);
+                        return;
+                    }
 
-                ModelInfo model = ModelCatalog.Find(settings.ActiveModel);
-                if (model == null || !ModelStore.IsInstalled(model))
-                {
-                    notify("Файл модели пропал. Установите модель заново через меню значка.", true);
-                    return;
+                    string modelPath = ModelStore.PathOf(model);
+                    if (!engine.IsReady(modelPath))
+                        notify("Загружаю модель в память… При первом разе это занимает время.", false);
+
+                    byte[] wav = WavFormat.Wrap(recording.Pcm);
+                    string raw = await engine.TranscribeAsync(wav, modelPath, recording.Language, ct);
+                    ct.ThrowIfCancellationRequested();
+
+                    recording.Text = TextCleaner.Clean(raw);
                 }
 
-                byte[] wav = WavFormat.Wrap(pcm);
-                string raw = await engine.TranscribeAsync(wav, ModelStore.PathOf(model), settings.Language, ct);
-                ct.ThrowIfCancellationRequested();
-
-                string text = TextCleaner.Clean(raw);
-                if (text.Length == 0)
+                if (recording.Text.Length == 0)
                 {
                     notify("Речь не распознана. Попробуйте сказать громче и чётче или выберите более точную модель.", false);
                     return;
                 }
 
-                bool pasted = await TextInserter.PasteAsync(text, ct);
-                if (!pasted)
-                    notify("Текст скопирован в буфер обмена, но вставить его не удалось. Нажмите Ctrl+V сами. " +
-                           "(Если окно, куда нужна вставка, запущено от имени администратора, Ёж туда вставить не может.)", true);
+                PasteResult result = await TextInserter.PasteAsync(recording.Text, ct);
+                if (result == PasteResult.CopiedOnly)
+                    notify("Текст скопирован в буфер обмена, но вставить его не удалось. Нажмите Ctrl+V сами " +
+                           "или нажмите клавишу записи дважды. (В окна, запущенные от имени администратора, Ёж вставить не может.)", true);
+                else if (result == PasteResult.ClipboardBusy)
+                    notify("Буфер обмена занят другой программой. Текст сохранён: нажмите клавишу записи дважды, чтобы вставить его ещё раз.", true);
             }
             catch (OperationCanceledException)
             {
@@ -238,7 +332,8 @@ namespace Yozh.Shell
             {
                 return "Не хватает оперативной памяти для этой модели. Выберите модель поменьше (меню «Модель»).";
             }
-            return "Ошибка распознавания: " + ex.Message + " Если повторяется, возможно, файл модели повреждён: удалите его " +
+            return "Ошибка распознавания: " + ex.Message + " Запись сохранена: двойное нажатие клавиши повторит попытку. " +
+                   "Если ошибка повторяется, возможно, файл модели повреждён: удалите его " +
                    "(меню «Открыть папку с моделями») и скачайте заново. Подробности в error.log.";
         }
 

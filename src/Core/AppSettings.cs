@@ -17,28 +17,9 @@ namespace Yozh.Core
         Toggle = 1
     }
 
-    internal sealed class LanguageOption
-    {
-        public readonly string Code;
-        public readonly string Title;
-
-        public LanguageOption(string code, string title)
-        {
-            Code = code;
-            Title = title;
-        }
-    }
-
     /// <summary>Настройки пользователя: %APPDATA%\Yozh\settings.json.</summary>
     internal sealed class AppSettings
     {
-        public static readonly LanguageOption[] Languages =
-        {
-            new LanguageOption("ru", "Русский"),
-            new LanguageOption("en", "English"),
-            new LanguageOption("auto", "Определять автоматически")
-        };
-
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions { WriteIndented = true };
 
         public HotkeySpec Hotkey { get; set; } = HotkeySpec.Presets[0];
@@ -49,8 +30,6 @@ namespace Yozh.Core
 
         /// <summary>Код выбранной модели (tiny, base, small...); пусто - ещё не выбрана.</summary>
         public string ActiveModel { get; set; }
-
-        public string Language { get; set; } = "ru";
 
         /// <summary>Пробовать считать на видеокарте. Применяется после перезапуска.</summary>
         public bool UseGpu { get; set; }
@@ -81,7 +60,10 @@ namespace Yozh.Core
             try
             {
                 Directory.CreateDirectory(AppPaths.DataDir);
-                File.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(this, JsonOptions), new UTF8Encoding(false));
+                // Сначала пишем во временный файл, потом подменяем: сбой посреди записи не испортит настройки.
+                string temp = AppPaths.SettingsFile + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(this, JsonOptions), new UTF8Encoding(false));
+                File.Move(temp, AppPaths.SettingsFile, true);
             }
             catch (Exception ex)
             {
@@ -94,11 +76,6 @@ namespace Yozh.Core
         {
             if (Hotkey == null || !Hotkey.IsValid) Hotkey = HotkeySpec.Presets[0];
             if (Mode != RecordMode.Hold && Mode != RecordMode.Toggle) Mode = RecordMode.Hold;
-
-            bool knownLanguage = false;
-            foreach (LanguageOption option in Languages)
-                if (option.Code == Language) knownLanguage = true;
-            if (!knownLanguage) Language = "ru";
 
             if (string.IsNullOrWhiteSpace(Microphone)) Microphone = null;
             if (string.IsNullOrWhiteSpace(ActiveModel)) ActiveModel = null;
