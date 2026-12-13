@@ -12,7 +12,7 @@
     <AssemblyName>Yozh</AssemblyName>
     <RootNamespace>Yozh</RootNamespace>
     <Product>Yozh</Product>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
@@ -40,10 +40,12 @@
     <EmbeddedResource Include="Assets\app_busy.ico" LogicalName="app_busy.ico" />
   </ItemGroup>
 
-  <!-- Инструкция для конечного пользователя кладётся в папку publish рядом с Yozh.exe -->
-  <Target Name="CopyUserGuide" AfterTargets="Publish">
+  <!-- В папку publish рядом с Yozh.exe кладутся: инструкция пользователя и лицензии сторонних библиотек -->
+  <Target Name="CopyUserDocs" AfterTargets="Publish">
     <Copy SourceFiles="Docs\UserGuide.txt"
           DestinationFiles="$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))ИНСТРУКЦИЯ_пользователя.txt" />
+    <Copy SourceFiles="THIRD_PARTY.md"
+          DestinationFiles="$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))THIRD_PARTY.md" />
   </Target>
 
 </Project>

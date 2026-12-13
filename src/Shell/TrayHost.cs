@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
@@ -35,6 +34,8 @@ namespace Yozh.Shell
         private ToolStripMenuItem installItem;
         private ToolStripMenuItem micMenu;
         private ToolStripMenuItem pauseItem;
+        private ToolStripMenuItem autostartItem;
+        private Font supportFont;   // жирный шрифт пункта «Поддержать автора»; освобождается при выходе
 
         private readonly ModelInstaller installer;
 
@@ -75,6 +76,8 @@ namespace Yozh.Shell
         {
             startupTimer.Stop();
 
+            AutoStart.RepairPathIfNeeded();   // папку с программой могли перенести
+
             if (ModelStore.Installed().Count == 0)
             {
                 installer.ShowPicker(true);
@@ -88,7 +91,9 @@ namespace Yozh.Shell
                 settings.ActiveModel = ModelStore.Installed()[0].Id;
                 settings.Save();
             }
-            Notify(HowToUse(), false);
+
+            // При запуске вместе с Windows подсказку не показываем: она надоедала бы при каждом входе.
+            if (!AutoStart.StartedByWindows) Notify(HowToUse(), false);
         }
 
         // ---------- Горячая клавиша ----------
@@ -198,6 +203,19 @@ namespace Yozh.Shell
             };
             result.Items.Add(gpuItem);
 
+            autostartItem = new ToolStripMenuItem("Запускать вместе с Windows");
+            autostartItem.Checked = AutoStart.IsEnabled();
+            autostartItem.Click += (s, e) => ToggleAutoStart();
+            result.Items.Add(autostartItem);
+
+            result.Items.Add(new ToolStripSeparator());
+
+            var supportItem = new ToolStripMenuItem("Поддержать автора");
+            supportFont = new Font(supportItem.Font, FontStyle.Bold);
+            supportItem.Font = supportFont;
+            supportItem.Click += (s, e) => OpenSupportPage();
+            result.Items.Add(supportItem);
+
             result.Items.Add(new ToolStripSeparator());
 
             pauseItem = new ToolStripMenuItem("Пауза");
@@ -208,7 +226,11 @@ namespace Yozh.Shell
             exitItem.Click += (s, e) => ExitApplication();
             result.Items.Add(exitItem);
 
-            result.Opening += (s, e) => installItem.Visible = ModelStore.NotInstalled().Count > 0;
+            result.Opening += (s, e) =>
+            {
+                installItem.Visible = ModelStore.NotInstalled().Count > 0;
+                autostartItem.Checked = AutoStart.IsEnabled();   // состояние берём из реестра: его могли изменить снаружи
+            };
             installItem.Visible = ModelStore.NotInstalled().Count > 0;
             return result;
         }
@@ -351,13 +373,32 @@ namespace Yozh.Shell
             try
             {
                 Directory.CreateDirectory(path);
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             }
             catch (Exception ex)
             {
                 Logger.Error(ex);
-                Notify("Не удалось открыть папку: " + path, true);
             }
+
+            if (!ShellOpen.Open(path))
+                Notify("Не удалось открыть папку: " + path, true);
+        }
+
+        private void OpenSupportPage()
+        {
+            if (!ShellOpen.Open(AppInfo.SupportUrl))
+                Notify("Не удалось открыть браузер. Ссылка: " + AppInfo.SupportUrl, true);
+        }
+
+        private void ToggleAutoStart()
+        {
+            bool enable = !AutoStart.IsEnabled();
+            if (AutoStart.Set(enable))
+                Notify(enable ? "Ёж будет запускаться вместе с Windows." : "Автозапуск выключен.", false);
+            else
+                Notify("Не удалось изменить автозапуск. Возможно, запись в автозапуск запретила антивирусная защита. " +
+                       "Подробности в error.log.", true);
+
+            autostartItem.Checked = AutoStart.IsEnabled();
         }
 
         // ---------- Состояние, пауза, выход, уведомления ----------
@@ -448,6 +489,7 @@ namespace Yozh.Shell
             tray.Visible = false;
             tray.Dispose();
             menu.Dispose();
+            if (supportFont != null) supportFont.Dispose();
             iconIdle.Dispose();
             iconRecording.Dispose();
             iconBusy.Dispose();
