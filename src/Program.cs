@@ -21,7 +21,7 @@ namespace Yozh
             {
                 if (!isFirstInstance)
                 {
-                    MessageBox.Show("Ёж уже запущен. Значок программы находится в области уведомлений (возле часов).",
+                    MessageBox.Show("Yozh уже запущен. Значок программы находится в области уведомлений (возле часов).",
                         AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }

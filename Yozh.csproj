@@ -12,7 +12,7 @@
     <AssemblyName>Yozh</AssemblyName>
     <RootNamespace>Yozh</RootNamespace>
     <Product>Yozh</Product>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
@@ -29,6 +29,8 @@
     <!-- Speech recognition: Whisper (CPU) + Vulkan build for video cards of any vendor -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <!-- Запасной движок для процессоров без инструкций AVX/AVX2/FMA/F16C (медленнее, но работает) -->
+    <PackageReference Include="Whisper.net.Runtime.NoAvx" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
     <!-- Microphone capture -->
     <PackageReference Include="NAudio" Version="2.2.1" />

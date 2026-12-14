@@ -23,7 +23,7 @@ namespace Yozh.Hotkeys
         {
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Text = "Своя клавиша — Ёж";
+            Text = "Своя клавиша — Yozh";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;

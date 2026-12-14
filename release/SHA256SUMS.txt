@@ -1,0 +1,4 @@
+0a9aa5542dbb75db816322b9f64ba982c803fd84fef903f766454bd36463e580  Yozh-0.3.1-ready.zip  (целый архив после склейки)
+9e37e907af0ca5957075631ce7f6b56adcbdc3fc91abba34e6ab8a9132f63c5d  Yozh-0.3.1-ready.zip.001
+4f6cb35b51fc7b0267d3e0acf16b610f9eca7a0487f8fe5d9e35baa0ae32b534  Yozh-0.3.1-ready.zip.002
+cb86347292cdea63c1caf3782ca7b0e42697d3aa4ee870dcca2e8fecb445738f  Yozh-0.3.1-ready.zip.003

@@ -6,8 +6,9 @@ using Yozh.Interop;
 namespace Yozh.Input
 {
     /// <summary>
-    /// Язык речи по раскладке клавиатуры в окне, где стоит курсор. Если раскладку определить не удалось
-    /// или язык не из списка, возвращается "auto" (Whisper определит язык по самой речи).
+    /// Язык текста по раскладке клавиатуры в окне, где стоит курсор. Модель пишет текст на этом языке
+    /// даже если говорят на другом («перевод по раскладке»). Язык не из списка - "auto" (по самой речи);
+    /// раскладка не определилась - прошлая удачная, а если её не было - русский.
     /// </summary>
     internal static class KeyboardLanguage
     {
@@ -27,21 +28,30 @@ namespace Yozh.Input
             { 0x2C, "az" }, { 0x43, "uz" }
         };
 
+        // Последняя успешно определённая раскладка: если в каком-то окне определить не удастся,
+        // язык текста не должен внезапно «прыгнуть».
+        private static string lastKnown;
+
         public static string Detect()
         {
             try
             {
                 int langId = Win32.ForegroundKeyboardLangId();
-                if (langId == 0) return Auto;
-
-                string code;
-                return Map.TryGetValue(langId & 0x3FF, out code) ? code : Auto;
+                if (langId != 0)
+                {
+                    string code;
+                    string result = Map.TryGetValue(langId & 0x3FF, out code) ? code : Auto;
+                    lastKnown = result;
+                    return result;
+                }
             }
             catch (Exception ex)
             {
                 Logger.Error(ex);
-                return Auto;
             }
+
+            // Раскладку определить не удалось: берём прошлую удачную, а если её не было - русский.
+            return lastKnown ?? "ru";
         }
     }
 }

@@ -113,6 +113,13 @@ namespace Yozh.Shell
 
         private void Begin()
         {
+            // Движок уже не смог запуститься из-за процессора или Windows: записывать голос бессмысленно.
+            if (engine.LoadFailure is PlatformNotSupportedException)
+            {
+                notify(Explain(engine.LoadFailure), true);
+                return;
+            }
+
             ModelInfo model = ModelCatalog.Find(settings.ActiveModel);
             if (model == null || !ModelStore.IsInstalled(model))
             {
@@ -285,7 +292,7 @@ namespace Yozh.Shell
                 PasteResult result = await TextInserter.PasteAsync(recording.Text, ct);
                 if (result == PasteResult.CopiedOnly)
                     notify("Текст скопирован в буфер обмена, но вставить его не удалось. Нажмите Ctrl+V сами " +
-                           "или нажмите клавишу записи дважды. (В окна, запущенные от имени администратора, Ёж вставить не может.)", true);
+                           "или нажмите клавишу записи дважды. (В окна, запущенные от имени администратора, Yozh вставить не может.)", true);
                 else if (result == PasteResult.ClipboardBusy)
                     notify("Буфер обмена занят другой программой. Текст сохранён: нажмите клавишу записи дважды, чтобы вставить его ещё раз.", true);
             }
@@ -321,12 +328,18 @@ namespace Yozh.Shell
         /// <summary>Человеческое объяснение типичных сбоев.</summary>
         private static string Explain(Exception ex)
         {
+            if (ex is PlatformNotSupportedException)
+            {
+                return "Движок распознавания не запустился на этом компьютере: процессор или версия Windows не " +
+                       "поддерживаются. Попробуйте выключить «Ускорение видеокартой» и перезапустить Yozh. " +
+                       "Подробности записаны в error.log: пришлите его автору.";
+            }
             if (ex is DllNotFoundException || ex is BadImageFormatException || ex is EntryPointNotFoundException ||
                 (ex.Message != null && ex.Message.IndexOf("native", StringComparison.OrdinalIgnoreCase) >= 0))
             {
                 return "Не удалось запустить движок распознавания. Установите «Распространяемый пакет Visual C++» " +
                        "(winget install Microsoft.VCRedist.2015+.x64). Если включено «Ускорение видеокартой», отключите его в меню " +
-                       "и перезапустите Ёж. Подробности записаны в error.log.";
+                       "и перезапустите Yozh. Подробности записаны в error.log.";
             }
             if (ex is OutOfMemoryException)
             {

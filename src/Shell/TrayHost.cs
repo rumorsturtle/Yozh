@@ -199,7 +199,7 @@ namespace Yozh.Shell
             {
                 settings.UseGpu = gpuItem.Checked;
                 settings.Save();
-                Notify("Изменение вступит в силу после перезапуска Ёж (Выход, затем запустить снова).", false);
+                Notify("Изменение вступит в силу после перезапуска Yozh (Выход, затем запустить снова).", false);
             };
             result.Items.Add(gpuItem);
 
@@ -393,7 +393,7 @@ namespace Yozh.Shell
         {
             bool enable = !AutoStart.IsEnabled();
             if (AutoStart.Set(enable))
-                Notify(enable ? "Ёж будет запускаться вместе с Windows." : "Автозапуск выключен.", false);
+                Notify(enable ? "Yozh будет запускаться вместе с Windows." : "Автозапуск выключен.", false);
             else
                 Notify("Не удалось изменить автозапуск. Возможно, запись в автозапуск запретила антивирусная защита. " +
                        "Подробности в error.log.", true);

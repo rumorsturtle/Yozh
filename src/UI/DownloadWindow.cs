@@ -19,7 +19,7 @@ namespace Yozh.UI
         {
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Text = "Скачивание модели — Ёж";
+            Text = "Скачивание модели — Yozh";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;

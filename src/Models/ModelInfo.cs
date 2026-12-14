@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Yozh.Models
 {
     /// <summary>Одна модель распознавания речи из каталога.</summary>
@@ -30,7 +32,7 @@ namespace Yozh.Models
 
         public string SizeText
         {
-            get { return ApproxMb >= 1000 ? "≈ " + (ApproxMb / 1000.0).ToString("0.0") + " ГБ" : "≈ " + ApproxMb + " МБ"; }
+            get { return ApproxMb >= 1000 ? "≈ " + (ApproxMb / 1000.0).ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') + " ГБ" : "≈ " + ApproxMb + " МБ"; }
         }
 
         public override string ToString()

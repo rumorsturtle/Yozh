@@ -25,6 +25,13 @@ namespace Yozh.Recognition
         private string loadedPath;
         private string loadedLanguage;
         private bool disposed;
+        private string lastLoggedFailure;
+
+        /// <summary>
+        /// Почему не удалось загрузить движок или модель в последний раз (null - всё в порядке или ещё не пробовали).
+        /// Нужно, чтобы не заставлять человека говорить в микрофон, когда распознавание заведомо не заработает.
+        /// </summary>
+        public Exception LoadFailure { get; private set; }
 
         public SpeechEngine(bool useGpu)
         {
@@ -43,10 +50,12 @@ namespace Yozh.Recognition
         {
             try
             {
+                // Библиотека сама пробует варианты по порядку и пропускает неподходящие:
+                // обычный процессорный движок требует AVX, при его отсутствии берётся CpuNoAvx.
                 if (useGpu)
-                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
+                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx];
                 else
-                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu];
+                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx];
             }
             catch (Exception ex)
             {
@@ -77,7 +86,13 @@ namespace Yozh.Recognition
             }
             catch (Exception ex)
             {
-                Logger.Error(ex);
+                // Одну и ту же ошибку при каждом нажатии клавиши в журнал не пишем.
+                string key = ex.GetType().Name + ": " + ex.Message;
+                if (key != lastLoggedFailure)
+                {
+                    lastLoggedFailure = key;
+                    Logger.Error(ex);
+                }
             }
             finally
             {
@@ -116,21 +131,39 @@ namespace Yozh.Recognition
 
         private WhisperProcessor Prepare(string modelPath, string language)
         {
-            if (!string.Equals(loadedPath, modelPath, StringComparison.OrdinalIgnoreCase))
+            try
             {
-                Unload();
-                factory = WhisperFactory.FromPath(modelPath);
-                loadedPath = modelPath;
-            }
+                if (!string.Equals(loadedPath, modelPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    Unload();
+                    factory = WhisperFactory.FromPath(modelPath);
+                    loadedPath = modelPath;
+                }
 
-            if (processor == null || !string.Equals(loadedLanguage, language, StringComparison.Ordinal))
+                if (processor == null || !string.Equals(loadedLanguage, language, StringComparison.Ordinal))
+                {
+                    if (processor != null)
+                    {
+                        processor.Dispose();
+                        processor = null;   // если сборка нового не удастся, старый (уже освобождённый) использовать нельзя
+                        loadedLanguage = null;
+                    }
+
+                    // ВАЖНО: язык задаётся принудительно (по раскладке клавиатуры) и не заменяется автоопределением.
+                    // На этом держится «перевод по раскладке»: русская раскладка и английская речь дают русский текст.
+                    // Автоопределение ("auto") используется, только если раскладку определить нельзя.
+                    processor = factory.CreateBuilder().WithLanguage(language).Build();
+                    loadedLanguage = language;
+                }
+
+                LoadFailure = null;
+                return processor;
+            }
+            catch (Exception ex)
             {
-                if (processor != null) processor.Dispose();
-                processor = factory.CreateBuilder().WithLanguage(language).Build();
-                loadedLanguage = language;
+                LoadFailure = ex;
+                throw;
             }
-
-            return processor;
         }
 
         private void Unload()

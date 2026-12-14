@@ -8,6 +8,8 @@ namespace Yozh.Core
     {
         private const long MaxBytes = 256 * 1024;
         private static readonly object Gate = new object();
+        private static string lastText;
+        private static DateTime lastTime;
 
         public static void Error(Exception ex)
         {
@@ -25,6 +27,11 @@ namespace Yozh.Core
             {
                 lock (Gate)
                 {
+                    // Одна и та же ошибка подряд (например, при каждом нажатии клавиши) пишется один раз в полчаса.
+                    if (text == lastText && DateTime.Now - lastTime < TimeSpan.FromMinutes(30)) return;
+                    lastText = text;
+                    lastTime = DateTime.Now;
+
                     Directory.CreateDirectory(AppPaths.DataDir);
 
                     var info = new FileInfo(AppPaths.ErrorLog);
